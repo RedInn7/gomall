@@ -2,6 +2,10 @@
 
 这组实验不需要启动 MySQL、Redis、RabbitMQ，也不需要先把 gomall 整个项目跑起来。每道题都把一个业务问题缩成了独立的 Go package，补完代码后直接运行单元测试即可。
 
+## 讲解 slide
+
+全部 33 道题的讲解在 [exercises-slides.pdf](./exercises-slides.pdf)：每题讲问题、思路、参考实现和容易写错的地方。上课播放用 [exercises-slides.html](./exercises-slides.html)，下载后用浏览器打开，按 → 逐步展开，按 F 全屏。开头两页是视频集号和练习的对照表。
+
 ## 目录怎么看
 
 每道题都有两个目录：
@@ -21,7 +25,7 @@ solution/    参考实现
 每道题的 `problem/readme.md` 会说明业务背景和完成条件。先读题，再打开同目录下的 `.go` 文件，找到 `TODO`：
 
 ```bash
-rg -n "TODO" exercises/00-overview exercises/01-user-auth exercises/02-payment-up exercises/03-payment-down exercises/04-payment-clearing exercises/05-payment-settlement exercises/07-product-search exercises/08-product-search-hybrid exercises/09-cart-to-order exercises/12-inventory
+rg -n "TODO" exercises/00-overview exercises/01-user-auth exercises/02-payment-up exercises/03-payment-down exercises/04-payment-clearing exercises/05-payment-settlement exercises/07-product-search exercises/08-product-search-hybrid exercises/09-cart-to-order exercises/12-inventory exercises/16-promo-coupon exercises/17-groupbuy exercises/18-redpacket
 ```
 
 如果编辑器支持全局搜索，直接搜索 `TODO` 也可以。
@@ -392,6 +396,84 @@ go test -race -tags exercise ./exercises/12-inventory/12.01-atomic-reservation/p
 ```
 
 实现并发安全且幂等的 Reserve、Commit 和 Release，保证三桶库存非负且总量守恒。
+
+## 讲义 16：营销补贴
+
+### 16.01 满减引擎
+
+```bash
+go test -tags exercise ./exercises/16-promo-coupon/16.01-promo-engine/problem
+```
+
+按规则作用范围算 base，门槛和减免都用它；输出从大到小排好的全部候选，并处理溢出、折扣越界和跨天预算。
+
+### 16.02 每日预算账本
+
+```bash
+go test -race -tags exercise ./exercises/16-promo-coupon/16.02-budget-ledger/problem
+```
+
+一次原子操作完成按天重置和扣减，抢光就降级到下一条规则或原价；关单按订单只退一次，只退回同一天。
+
+### 16.03 优惠券核销与退券
+
+```bash
+go test -race -tags exercise ./exercises/16-promo-coupon/16.03-coupon-redeem/problem
+```
+
+按满减后的金额校验券门槛，一张券只用一次；同一订单重试结果相同，迟到的关单消息不会退掉别的订单的券。
+
+## 讲义 17：拼团
+
+### 17.01 抢最后一个名额
+
+```bash
+go test -race -tags exercise ./exercises/17-groupbuy/17.01-join-last-seat/problem
+```
+
+余位判断和加人数放在同一个原子操作里；重复参团、满员、过期各自返回正确的错误，满员后只成团一次。
+
+### 17.02 成团清算
+
+```bash
+go test -race -tags exercise ./exercises/17-groupbuy/17.02-escrow-clearing/problem
+```
+
+成团后把拼团托管里的钱转到商户托管，订单改为待发货；重复触发不重复转，中途失败整体回滚。
+
+### 17.03 超时散团退款
+
+```bash
+go test -race -tags exercise ./exercises/17-groupbuy/17.03-dissolve-refund/problem
+```
+
+关单和退款一起完成，消息重投不多退；成团和散团同时发生时只有一个结果，托管账户最终归零。
+
+## 讲义 18：红包
+
+### 18.01 二倍均值拆包
+
+```bash
+go test -tags exercise ./exercises/18-redpacket/18.01-split-amount/problem
+```
+
+把总额随机拆成 N 份，总和一分不差，每份至少 1 分。
+
+### 18.02 原子抢包与失败回补
+
+```bash
+go test -race -tags exercise ./exercises/18-redpacket/18.02-atomic-claim/problem
+```
+
+去重、弹出一份、记名单一步完成；数据库报错后先查库，再决定这一份该不该放回去。
+
+### 18.03 孤儿补领与过期退款
+
+```bash
+go test -race -tags exercise ./exercises/18-redpacket/18.03-orphan-repair/problem
+```
+
+找回抢到却没到账的钱；过期时先补领、再按数据库退剩余，任何时候总额都守恒。
 
 ## 一次运行全部题目
 
