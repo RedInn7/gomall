@@ -27,6 +27,10 @@
 | 19 | 履约与售后 | [19-fulfillment-aftersales.md](./19-fulfillment-aftersales.md) | 约 45 min |
 | 20 | 秒杀：不超卖、不重复购买 | [20-seckill.md](./20-seckill.md) | 约 45 min |
 
+## 配套练习
+
+00、01、02、03、04、05、07、08、09、12、16、17、18 讲有代码练习，共 33 题，入口和运行方法见 [练习说明](../../exercises/README.md)；逐题讲解见 [练习讲解 slide](../../exercises/exercises-slides.pdf)。
+
 ## 写作顺序
 
 讲义按同一套顺序展开：
