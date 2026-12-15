@@ -788,6 +788,12 @@ flowchart TD
 - 已经用旧口令领到钱的人，还能不能看领取明细？明细页该凭口令看，还是凭“我领过”看？
 - 换口令的瞬间，有人已经通过了口令校验、正卡在抢包这一步。让他成功，还是让他失败？各有什么后果？
 
+**配套代码实验**
+
+- [18.01 二倍均值拆包](../../exercises/18-redpacket/18.01-split-amount/problem/readme.md)
+- [18.02 原子抢包与失败回补](../../exercises/18-redpacket/18.02-atomic-claim/problem/readme.md)
+- [18.03 孤儿补领与过期退款](../../exercises/18-redpacket/18.03-orphan-repair/problem/readme.md)
+
 ---
 
 ## 附录：核心代码索引

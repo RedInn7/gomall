@@ -10,7 +10,7 @@
 
 实现 `PrepareCheckout`，构造可用于创建订单的权威结算快照：
 
-1. 校验认证用户、商品 ID、地址 ID 和正数数量，非法请求不得调用依赖。
+1. 校验认证用户、商品 ID、地址 ID 和正数数量，非法请求不得调用依赖。用户、数量不合法分别返回 `ErrInvalidUser`、`ErrInvalidQuantity`；商品 ID 或地址 ID 为 0 都返回 `ErrInvalidProduct`。
 2. 先查询地址归属；地址不属于认证用户时停止，不能继续查询商品。
 3. 商品服务错误原样返回；商品 ID 不匹配、未上架或卖家为空时返回 `ErrProductUnavailable`。
 4. 拒绝负价格，并检测单价乘数量的 `int64` 溢出。

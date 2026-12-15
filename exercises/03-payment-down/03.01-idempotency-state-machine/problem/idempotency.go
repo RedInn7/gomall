@@ -34,7 +34,7 @@ func (s *Store) Begin(key string) (Action, string, error) {
 
 func (s *Store) CompleteSuccess(key, response string) error {
 	// TODO: 只允许 processing 记录进入 done，并保存 response。
-	// key 不存在或状态不是 processing 时返回 ErrNotProcessing；已经 done 时返回 ErrAlreadyDone，
+	// key 不存在时返回 ErrNotProcessing；已经 done 时返回 ErrAlreadyDone，
 	// 且不能覆盖第一次保存的成功响应。
 	return nil
 }

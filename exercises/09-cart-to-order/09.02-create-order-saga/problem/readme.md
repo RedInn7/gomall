@@ -11,8 +11,8 @@
 实现 `CreateOrderSaga`：
 
 1. 校验依赖、订单字段、`OrderWaitPay` 初始状态和非空事件 ID。
-2. 对已成功的完全相同请求做幂等重放；订单号或事件 ID 冲突时拒绝，且不能触碰库存。
-3. 先预占库存。库存不足或预占依赖失败时，不写订单和事件。
+2. 对已成功的完全相同请求做幂等重放；订单号或事件 ID 冲突时拒绝，且不能触碰库存。数据只有一半时也按冲突处理：有订单没有事件返回 `ErrEventConflict`，有事件没有订单返回 `ErrOrderConflict`。
+3. 先预占库存。库存不足或预占依赖失败时都返回 `ErrInsufficientStock`，不写订单和事件。
 4. 在一次 `store.transaction` 中写订单和 `order.created` 事件，保证同时提交或同时回滚。
 5. MySQL 事务失败后释放预占库存。补偿也失败时，返回值必须同时保留原事务错误与 `ErrReleaseFailed`。
 

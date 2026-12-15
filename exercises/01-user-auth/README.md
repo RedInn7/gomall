@@ -16,4 +16,4 @@ go test -tags exercise ./exercises/01-user-auth/01.02-rbac-cache/problem
 go test -tags exercise ./exercises/01-user-auth/01.03-token-version/problem
 ```
 
-实现还需正确处理到期边界、缓存穿透和版本号回退。
+实现还需正确处理到期边界、查库失败不写缓存和版本号回退。

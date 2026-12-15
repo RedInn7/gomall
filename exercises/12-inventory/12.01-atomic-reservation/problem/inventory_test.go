@@ -10,6 +10,9 @@ import (
 	"testing"
 )
 
+// 并发测试重复多轮：只跑一轮时，“检查完先放锁”的写法常常碰巧通过。
+const rounds = 200
+
 func assertSnapshot(t *testing.T, inv *Inventory, available, reserved, sold int) Snapshot {
 	t.Helper()
 	got := inv.Snapshot()
@@ -201,65 +204,73 @@ func TestUnknownCommitAndReleaseDoNotWrite(t *testing.T) {
 }
 
 func TestConcurrentBuyersCompeteForLastItem(t *testing.T) {
-	const buyers = 64
-	inv := NewInventory(1)
-	var successes atomic.Int32
-	for index, err := range runTogether(buyers, func(index int) error {
-		err := inv.Reserve(fmt.Sprintf("buyer-%d", index), 1)
-		if err == nil {
-			successes.Add(1)
+	for range rounds {
+		const buyers = 64
+		inv := NewInventory(1)
+		var successes atomic.Int32
+		for index, err := range runTogether(buyers, func(index int) error {
+			err := inv.Reserve(fmt.Sprintf("buyer-%d", index), 1)
+			if err == nil {
+				successes.Add(1)
+			}
+			return err
+		}) {
+			if err != nil && !errors.Is(err, ErrInsufficientStock) {
+				t.Fatalf("buyer %d: unexpected error %v", index, err)
+			}
 		}
-		return err
-	}) {
-		if err != nil && !errors.Is(err, ErrInsufficientStock) {
-			t.Fatalf("buyer %d: unexpected error %v", index, err)
+		if successes.Load() != 1 {
+			t.Fatalf("successful buyers = %d, want 1", successes.Load())
 		}
-	}
-	if successes.Load() != 1 {
-		t.Fatalf("successful buyers = %d, want 1", successes.Load())
-	}
-	got := assertSnapshot(t, inv, 0, 1, 0)
-	if len(got.Reservations) != 1 {
-		t.Fatalf("reservations = %d, want 1", len(got.Reservations))
+		got := assertSnapshot(t, inv, 0, 1, 0)
+		if len(got.Reservations) != 1 {
+			t.Fatalf("reservations = %d, want 1", len(got.Reservations))
+		}
 	}
 }
 
 func TestConcurrentSameReservationOnlyDeductsOnce(t *testing.T) {
-	inv := NewInventory(10)
-	for index, err := range runTogether(64, func(int) error {
-		return inv.Reserve("same-request", 4)
-	}) {
-		if err != nil {
-			t.Fatalf("call %d: %v", index, err)
+	for range rounds {
+		inv := NewInventory(10)
+		for index, err := range runTogether(64, func(int) error {
+			return inv.Reserve("same-request", 4)
+		}) {
+			if err != nil {
+				t.Fatalf("call %d: %v", index, err)
+			}
 		}
+		assertSnapshot(t, inv, 6, 4, 0)
 	}
-	assertSnapshot(t, inv, 6, 4, 0)
 }
 
 func TestConcurrentCommitRetriesOnlySellOnce(t *testing.T) {
-	inv := NewInventory(10)
-	if err := inv.Reserve("paid", 4); err != nil {
-		t.Fatal(err)
-	}
-	for index, err := range runTogether(64, func(int) error { return inv.Commit("paid") }) {
-		if err != nil {
-			t.Fatalf("call %d: %v", index, err)
+	for range rounds {
+		inv := NewInventory(10)
+		if err := inv.Reserve("paid", 4); err != nil {
+			t.Fatal(err)
 		}
+		for index, err := range runTogether(64, func(int) error { return inv.Commit("paid") }) {
+			if err != nil {
+				t.Fatalf("call %d: %v", index, err)
+			}
+		}
+		assertSnapshot(t, inv, 6, 0, 4)
 	}
-	assertSnapshot(t, inv, 6, 0, 4)
 }
 
 func TestConcurrentReleaseRetriesOnlyReturnOnce(t *testing.T) {
-	inv := NewInventory(10)
-	if err := inv.Reserve("cancelled", 4); err != nil {
-		t.Fatal(err)
-	}
-	for index, err := range runTogether(64, func(int) error { return inv.Release("cancelled") }) {
-		if err != nil {
-			t.Fatalf("call %d: %v", index, err)
+	for range rounds {
+		inv := NewInventory(10)
+		if err := inv.Reserve("cancelled", 4); err != nil {
+			t.Fatal(err)
 		}
+		for index, err := range runTogether(64, func(int) error { return inv.Release("cancelled") }) {
+			if err != nil {
+				t.Fatalf("call %d: %v", index, err)
+			}
+		}
+		assertSnapshot(t, inv, 10, 0, 0)
 	}
-	assertSnapshot(t, inv, 10, 0, 0)
 }
 
 func TestMixedLifecyclePreservesInventoryTotal(t *testing.T) {
