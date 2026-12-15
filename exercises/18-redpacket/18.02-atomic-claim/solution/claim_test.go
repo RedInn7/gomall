@@ -26,6 +26,9 @@ type fakeDB struct {
 	txCalls int
 }
 
+// 并发测试重复多轮：只跑一轮时，“检查完先放锁”的写法常常碰巧通过。
+const rounds = 200
+
 func newFakeDB() *fakeDB { return &fakeDB{claims: make(map[uint]int64)} }
 
 func (d *fakeDB) ClaimTx(userID uint, amount int64) error {
@@ -241,86 +244,94 @@ func TestServiceKeepsMarkWhenItMustNotRollBack(t *testing.T) {
 }
 
 func TestConcurrentUsersCompeteForShares(t *testing.T) {
-	const shares = 10
-	amounts := make([]int64, shares)
-	for i := range amounts {
-		amounts[i] = int64(i + 1)
-	}
-	p := NewPool(amounts)
-	var mu sync.Mutex
-	var won, total int64
-	runTogether(64, func(i int) {
-		got, err := p.Claim(uint(i+1), t0)
-		mu.Lock()
-		defer mu.Unlock()
-		if err == nil {
-			won++
-			total += got
-		} else if !errors.Is(err, ErrRedPacketDrained) {
-			t.Errorf("user %d: %v", i+1, err)
+	for range rounds {
+		const shares = 10
+		amounts := make([]int64, shares)
+		for i := range amounts {
+			amounts[i] = int64(i + 1)
 		}
-	})
-	if won != shares || total != 55 || len(p.Snapshot().Claimed) != shares {
-		t.Fatalf("抢到 %d 人、共 %d 分、名单 %d 人", won, total, len(p.Snapshot().Claimed))
+		p := NewPool(amounts)
+		var mu sync.Mutex
+		var won, total int64
+		runTogether(64, func(i int) {
+			got, err := p.Claim(uint(i+1), t0)
+			mu.Lock()
+			defer mu.Unlock()
+			if err == nil {
+				won++
+				total += got
+			} else if !errors.Is(err, ErrRedPacketDrained) {
+				t.Errorf("user %d: %v", i+1, err)
+			}
+		})
+		if won != shares || total != 55 || len(p.Snapshot().Claimed) != shares {
+			t.Fatalf("抢到 %d 人、共 %d 分、名单 %d 人", won, total, len(p.Snapshot().Claimed))
+		}
 	}
 }
 
 func TestConcurrentSameUserWinsOnce(t *testing.T) {
-	amounts := make([]int64, 64)
-	for i := range amounts {
-		amounts[i] = 100
-	}
-	p := NewPool(amounts)
-	var mu sync.Mutex
-	won := 0
-	runTogether(64, func(int) {
-		if _, err := p.Claim(101, t0); err == nil {
-			mu.Lock()
-			won++
-			mu.Unlock()
-		} else if !errors.Is(err, ErrRedPacketAlreadyTaken) {
-			t.Errorf("err = %v", err)
+	for range rounds {
+		amounts := make([]int64, 64)
+		for i := range amounts {
+			amounts[i] = 100
 		}
-	})
-	if won != 1 || len(p.Snapshot().Amounts) != 63 {
-		t.Fatalf("同一个人抢到 %d 次，剩 %d 份", won, len(p.Snapshot().Amounts))
+		p := NewPool(amounts)
+		var mu sync.Mutex
+		won := 0
+		runTogether(64, func(int) {
+			if _, err := p.Claim(101, t0); err == nil {
+				mu.Lock()
+				won++
+				mu.Unlock()
+			} else if !errors.Is(err, ErrRedPacketAlreadyTaken) {
+				t.Errorf("err = %v", err)
+			}
+		})
+		if won != 1 || len(p.Snapshot().Amounts) != 63 {
+			t.Fatalf("同一个人抢到 %d 次，剩 %d 份", won, len(p.Snapshot().Amounts))
+		}
 	}
 }
 
 func TestConcurrentRollbackReturnsOneShare(t *testing.T) {
-	p := NewPool([]int64{3000})
-	if _, err := p.Claim(101, t0); err != nil {
-		t.Fatal(err)
+	for range rounds {
+		p := NewPool([]int64{3000})
+		if _, err := p.Claim(101, t0); err != nil {
+			t.Fatal(err)
+		}
+		runTogether(64, func(int) { p.Rollback(101, 3000) })
+		assertPool(t, p, []int64{3000}, nil)
 	}
-	runTogether(64, func(int) { p.Rollback(101, 3000) })
-	assertPool(t, p, []int64{3000}, nil)
 }
 
 // 一半人的事务失败、四分之一的人提交结果未知：库里的钱加池子里的钱始终等于总额。
 func TestConcurrentServiceConservesMoney(t *testing.T) {
-	amounts := make([]int64, 40)
-	for i := range amounts {
-		amounts[i] = int64(100 + i)
-	}
-	want := sum(amounts)
-	p, db := NewPool(amounts), newFakeDB()
-	db.fail = func(uid uint) (error, error) {
-		switch uid % 4 {
-		case 0, 1:
-			return errTimeout, nil
-		case 2:
-			return nil, errBadConn
+	for range rounds {
+		amounts := make([]int64, 40)
+		for i := range amounts {
+			amounts[i] = int64(100 + i)
 		}
-		return nil, nil
-	}
-	s := NewService(p, db)
-	runTogether(64, func(i int) { _, _ = s.Claim(uint(i+1), t0) })
-	snap := p.Snapshot()
-	if got := sum(snap.Amounts) + db.sum(); got != want {
-		t.Fatalf("池子 %d + 已领 %d = %d, want %d", sum(snap.Amounts), db.sum(), got, want)
-	}
-	if len(db.claims) == 0 || len(snap.Claimed) != len(db.claims) {
-		t.Fatalf("名单 %d 人，库里 %d 人", len(snap.Claimed), len(db.claims))
+		want := sum(amounts)
+		p, db := NewPool(amounts), newFakeDB()
+		db.fail = func(uid uint) (error, error) {
+			switch uid % 4 {
+			case 0, 1:
+				return errTimeout, nil
+			case 2:
+				return nil, errBadConn
+			}
+			return nil, nil
+		}
+		s := NewService(p, db)
+		runTogether(64, func(i int) { _, _ = s.Claim(uint(i+1), t0) })
+		snap := p.Snapshot()
+		if got := sum(snap.Amounts) + db.sum(); got != want {
+			t.Fatalf("池子 %d + 已领 %d = %d, want %d", sum(snap.Amounts), db.sum(), got, want)
+		}
+		if len(db.claims) == 0 || len(snap.Claimed) != len(db.claims) {
+			t.Fatalf("名单 %d 人，库里 %d 人", len(snap.Claimed), len(db.claims))
+		}
 	}
 }
 

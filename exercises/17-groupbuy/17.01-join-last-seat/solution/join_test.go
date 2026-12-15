@@ -15,6 +15,9 @@ var t0 = time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 // clock 是可以在测试里拨动的时钟。
 type clock struct{ nanos atomic.Int64 }
 
+// 并发测试重复多轮：只跑一轮时，“检查完先放锁”的写法常常碰巧通过。
+const rounds = 200
+
 func newClock() *clock {
 	c := &clock{}
 	c.set(t0)
@@ -233,32 +236,34 @@ func TestMemberClicksAgainAfterSuccess(t *testing.T) {
 
 // 64 个人都看到还剩 1 个名额，只能进去 1 个。
 func TestConcurrentLastSeatOnlyOneWins(t *testing.T) {
-	const users = 64
-	s := NewStore(newClock().now)
-	s.AddGroup(openGroup(3), 11, 12)
-	s.afterLoad = barrier(users)
-	errs := make([]error, users)
-	results := make([]JoinResult, users)
-	runTogether(t, users, func(i int) { results[i], errs[i] = s.Join(1, uint(100+i)) })
+	for range rounds {
+		const users = 64
+		s := NewStore(newClock().now)
+		s.AddGroup(openGroup(3), 11, 12)
+		s.afterLoad = barrier(users)
+		errs := make([]error, users)
+		results := make([]JoinResult, users)
+		runTogether(t, users, func(i int) { results[i], errs[i] = s.Join(1, uint(100+i)) })
 
-	winners := 0
-	for i, err := range errs {
-		switch {
-		case err == nil:
-			winners++
-			if !results[i].IsSuccess || results[i].CurrentCount != 3 {
-				t.Fatalf("抢到最后名额的人 result = %+v", results[i])
+		winners := 0
+		for i, err := range errs {
+			switch {
+			case err == nil:
+				winners++
+				if !results[i].IsSuccess || results[i].CurrentCount != 3 {
+					t.Fatalf("抢到最后名额的人 result = %+v", results[i])
+				}
+			case errors.Is(err, ErrGroupFull), errors.Is(err, ErrGroupClosed):
+			default:
+				t.Fatalf("user %d: err = %v", 100+i, err)
 			}
-		case errors.Is(err, ErrGroupFull), errors.Is(err, ErrGroupClosed):
-		default:
-			t.Fatalf("user %d: err = %v", 100+i, err)
 		}
-	}
-	if winners != 1 {
-		t.Fatalf("%d 个人参团成功, want 1", winners)
-	}
-	if snap := assertGroup(t, s, 3, StatusSuccess); snap.MarkCalls != 1 {
-		t.Fatalf("MarkCalls = %d, want 1", snap.MarkCalls)
+		if winners != 1 {
+			t.Fatalf("%d 个人参团成功, want 1", winners)
+		}
+		if snap := assertGroup(t, s, 3, StatusSuccess); snap.MarkCalls != 1 {
+			t.Fatalf("MarkCalls = %d, want 1", snap.MarkCalls)
+		}
 	}
 }
 
@@ -324,27 +329,29 @@ func TestFailureIsExplainedByLatestGroup(t *testing.T) {
 
 // 10 人团进 9 个人，只有让人数达到目标的那一次触发成团。
 func TestOnlyLastJoinerTriggersSuccess(t *testing.T) {
-	s := NewStore(newClock().now)
-	s.AddGroup(openGroup(10), 1)
-	s.afterLoad = barrier(9)
-	results := make([]JoinResult, 9)
-	errs := make([]error, 9)
-	runTogether(t, 9, func(i int) { results[i], errs[i] = s.Join(1, uint(100+i)) })
-	seen := make(map[int]bool)
-	for i, r := range results {
-		if errs[i] != nil {
-			t.Fatal(errs[i])
+	for range rounds {
+		s := NewStore(newClock().now)
+		s.AddGroup(openGroup(10), 1)
+		s.afterLoad = barrier(9)
+		results := make([]JoinResult, 9)
+		errs := make([]error, 9)
+		runTogether(t, 9, func(i int) { results[i], errs[i] = s.Join(1, uint(100+i)) })
+		seen := make(map[int]bool)
+		for i, r := range results {
+			if errs[i] != nil {
+				t.Fatal(errs[i])
+			}
+			if seen[r.CurrentCount] {
+				t.Fatalf("两个人拿到同一个人数 %d", r.CurrentCount)
+			}
+			seen[r.CurrentCount] = true
+			if r.IsSuccess != (r.CurrentCount == 10) {
+				t.Fatalf("result = %+v", r)
+			}
 		}
-		if seen[r.CurrentCount] {
-			t.Fatalf("两个人拿到同一个人数 %d", r.CurrentCount)
+		if snap := assertGroup(t, s, 10, StatusSuccess); snap.MarkCalls != 1 {
+			t.Fatalf("MarkCalls = %d, want 1", snap.MarkCalls)
 		}
-		seen[r.CurrentCount] = true
-		if r.IsSuccess != (r.CurrentCount == 10) {
-			t.Fatalf("result = %+v", r)
-		}
-	}
-	if snap := assertGroup(t, s, 10, StatusSuccess); snap.MarkCalls != 1 {
-		t.Fatalf("MarkCalls = %d, want 1", snap.MarkCalls)
 	}
 }
 

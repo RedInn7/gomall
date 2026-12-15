@@ -16,6 +16,9 @@ const (
 
 var errTimeout = errors.New("lock wait timeout")
 
+// 并发测试重复多轮：只跑一轮时，“检查完先放锁”的写法常常碰巧通过。
+const rounds = 200
+
 func newService(amounts ...int64) *Service {
 	return &Service{Cache: NewCache(amounts), Store: NewStore(sum(amounts), len(amounts), expire)}
 }
@@ -422,24 +425,26 @@ func TestConcurrentRollbackAndRepairAreExclusive(t *testing.T) {
 }
 
 func TestConcurrentExpireRefundsOnce(t *testing.T) {
-	s := newService(3000, 3000, 2000, 2000)
-	pay(t, s, 1, t0)
-	grab(t, s, 2, t0)
-	s.Reconcile(expire) // 孤儿先由对账任务补好，这里只比谁来退款
-	var mu sync.Mutex
-	var refunded int64
-	runTogether(64, func(int) {
-		left, err := s.Expire(expire)
-		if err != nil {
-			t.Errorf("err = %v", err)
+	for range rounds {
+		s := newService(3000, 3000, 2000, 2000)
+		pay(t, s, 1, t0)
+		grab(t, s, 2, t0)
+		s.Reconcile(expire) // 孤儿先由对账任务补好，这里只比谁来退款
+		var mu sync.Mutex
+		var refunded int64
+		runTogether(64, func(int) {
+			left, err := s.Expire(expire)
+			if err != nil {
+				t.Errorf("err = %v", err)
+			}
+			mu.Lock()
+			refunded += left
+			mu.Unlock()
+		})
+		got := assertMoney(t, s)
+		if refunded != 4000 || got.Refunded != 4000 || got.Escrow != 0 || got.Claims[2] != 3000 {
+			t.Fatalf("返回合计 %d，store = %+v", refunded, got)
 		}
-		mu.Lock()
-		refunded += left
-		mu.Unlock()
-	})
-	got := assertMoney(t, s)
-	if refunded != 4000 || got.Refunded != 4000 || got.Escrow != 0 || got.Claims[2] != 3000 {
-		t.Fatalf("返回合计 %d，store = %+v", refunded, got)
 	}
 }
 

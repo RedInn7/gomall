@@ -98,7 +98,7 @@ load 读团 ──> CheckBeforeJoin ──> JoinAtomic ──成功──> 人�
 ### 并发要求
 
 - 64 个不同用户同时看到还剩 1 个名额，只能成功 1 个，其余返回 `ErrGroupFull` 或 `ErrGroupClosed`。
-- 同一个用户并发点 64 次，只能成功 1 次，其余都返回 `ErrDuplicateJoin`，抢的是最后一个名额时也一样。
+- 同一个用户并发点 64 次，只能成功 1 次。64 次都已通过预检时，其余都返回 `ErrDuplicateJoin`，抢的是最后一个名额时也一样；成团之后才读到团的点击，仍按预检返回 `ErrGroupClosed`。
 - 多人同时参团时，每个人拿到的 `CurrentCount` 互不相同，`MarkGroupSuccess` 只被调用 1 次。
 
 ## 调用样例
