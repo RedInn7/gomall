@@ -1,0 +1,192 @@
+//go:build exercise
+
+package joinlastseat
+
+import (
+	"errors"
+	"sync"
+	"time"
+)
+
+// 返回给用户的业务错误，括号里是 gomall 的业务码。
+var (
+	ErrGroupNotFound = errors.New("group not found")           // 81005
+	ErrGroupClosed   = errors.New("group already finished")    // 81004：已成团或已关团
+	ErrGroupExpired  = errors.New("group expired")             // 81002
+	ErrGroupFull     = errors.New("group is full")             // 81001
+	ErrDuplicateJoin = errors.New("user already in the group") // 81003
+)
+
+// 数据层的原始结果，只在 JoinAtomic 和 Join 之间使用，不能直接返回给用户。
+var (
+	ErrNoRowsAffected  = errors.New("conditional update affected 0 rows")
+	ErrUniqueViolation = errors.New("duplicate (group_id, user_id)")
+)
+
+// ErrMarkFailed 是 MarkGroupSuccess 的模拟故障。
+var ErrMarkFailed = errors.New("injected mark-success failure")
+
+type Status string
+
+const (
+	StatusOpen    Status = "open"    // 进行中，可加入
+	StatusSuccess Status = "success" // 已成团
+	StatusExpired Status = "expired" // 超时散团
+	StatusClosed  Status = "closed"  // 人工关团
+)
+
+type Group struct {
+	ID           uint
+	TargetCount  int
+	CurrentCount int
+	Status       Status
+	ExpireAt     time.Time
+}
+
+type Member struct {
+	UserID  uint
+	OrderID uint
+}
+
+type JoinResult struct {
+	GroupID      uint
+	OrderID      uint
+	CurrentCount int // 本次加入后的人数
+	TargetCount  int
+	IsSuccess    bool // 本次加入后团是否已经成团
+}
+
+type Snapshot struct {
+	Groups    map[uint]Group
+	Members   map[uint][]Member
+	MarkCalls int // MarkGroupSuccess 被调用的次数
+}
+
+// Store 用一把锁保护团表和成员表，模拟 MySQL 的行锁。
+type Store struct {
+	mu        sync.Mutex
+	now       func() time.Time
+	groups    map[uint]Group
+	members   map[uint][]Member
+	nextOrder uint
+	markCalls int
+
+	// 以下字段只给测试用，答题时不用管。
+	afterLoad   func()
+	beforeMark  func()
+	failureMark bool
+}
+
+func NewStore(now func() time.Time) *Store {
+	return &Store{
+		now:       now,
+		groups:    make(map[uint]Group),
+		members:   make(map[uint][]Member),
+		nextOrder: 100,
+	}
+}
+
+// AddGroup 放入一个团和已有成员，CurrentCount 按成员数填写。
+func (s *Store) AddGroup(g Group, userIDs ...uint) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	g.CurrentCount = len(userIDs)
+	s.groups[g.ID] = g
+	for _, userID := range userIDs {
+		s.nextOrder++
+		s.members[g.ID] = append(s.members[g.ID], Member{UserID: userID, OrderID: s.nextOrder})
+	}
+}
+
+// load 普通读：返回这一刻的团副本，以及用户是否已在团里。
+// 它自己加锁、返回前就放锁，所以调用方拿到结果时，团可能已经被别人改过。
+func (s *Store) load(groupID, userID uint) (g Group, joined, found bool) {
+	s.mu.Lock()
+	g, found = s.groups[groupID]
+	joined = s.hasMember(groupID, userID)
+	s.mu.Unlock()
+	if s.afterLoad != nil {
+		s.afterLoad()
+	}
+	return g, joined, found
+}
+
+// hasMember 要求调用方已经持有 s.mu。
+func (s *Store) hasMember(groupID, userID uint) bool {
+	for _, m := range s.members[groupID] {
+		if m.UserID == userID {
+			return true
+		}
+	}
+	return false
+}
+
+// MarkGroupSuccess 把满员且仍 open 的团推进到 success。
+// 没抢到状态（没满，或已被别人推进、关闭）也返回 nil。它自己加锁，不能在持有 s.mu 时调用。
+func (s *Store) MarkGroupSuccess(groupID uint) error {
+	if s.beforeMark != nil {
+		s.beforeMark()
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.markCalls++
+	if s.failureMark {
+		return ErrMarkFailed
+	}
+	g, ok := s.groups[groupID]
+	if !ok || g.Status != StatusOpen || g.CurrentCount < g.TargetCount {
+		return nil
+	}
+	g.Status = StatusSuccess
+	s.groups[groupID] = g
+	return nil
+}
+
+func (s *Store) Snapshot() Snapshot {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := Snapshot{
+		Groups:    make(map[uint]Group, len(s.groups)),
+		Members:   make(map[uint][]Member, len(s.members)),
+		MarkCalls: s.markCalls,
+	}
+	for id, g := range s.groups {
+		out.Groups[id] = g
+	}
+	for id, list := range s.members {
+		out.Members[id] = append([]Member(nil), list...)
+	}
+	return out
+}
+
+// CheckBeforeJoin 抢名额之前的检查，只为尽早给出准确提示。可以参团时返回 nil。
+func CheckBeforeJoin(g Group, joined bool, now time.Time) error {
+	// TODO 1：按题面“参团前”的顺序判断，命中哪一条就返回哪个错误。
+	//   注意 now 正好等于 ExpireAt 时已经过期。
+	return nil
+}
+
+// JoinAtomic 在一个临界区里完成“判断能不能进、人数加一、写成员”。
+// 返回新订单号和加入后的人数。
+func (s *Store) JoinAtomic(groupID, userID uint) (orderID uint, currentCount int, err error) {
+	// TODO 2：锁住整个过程。先看四个条件：团存在、仍是 open、没满、没过期，
+	//   有一个不成立就返回 ErrNoRowsAffected。
+	// TODO 3：同一用户已在团里返回 ErrUniqueViolation，人数不能变。
+	// TODO 4：人数加一，nextOrder 加一作为新订单号，追加成员。
+	return 0, 0, nil
+}
+
+// ExplainJoinFailure 抢名额失败后，用重新读到的团解释失败原因。一定返回非 nil 的业务错误。
+func ExplainJoinFailure(g Group, joined bool, now time.Time) error {
+	// TODO 5：按题面“抢失败后”的顺序判断，它和 CheckBeforeJoin 的顺序不一样。
+	return nil
+}
+
+// Join 参团的完整流程：预检、抢名额、失败解释、满员触发成团。
+func (s *Store) Join(groupID, userID uint) (JoinResult, error) {
+	// TODO 6：用 s.load 读团，不存在返回 ErrGroupNotFound；再用 CheckBeforeJoin 预检。
+	// TODO 7：调用 JoinAtomic。失败时重新 s.load 一次，返回 ExplainJoinFailure 的结果。
+	// TODO 8：本次加入后人数达到目标，就由本次请求调用 s.MarkGroupSuccess。
+	//   它失败时参团仍算成功，IsSuccess 为 false；它没报错时，重新读团状态决定 IsSuccess。
+	return JoinResult{}, nil
+}
