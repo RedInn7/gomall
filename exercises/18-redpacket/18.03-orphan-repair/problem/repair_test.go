@@ -204,8 +204,8 @@ func TestReconcileSkipsShareRolledBackMeanwhile(t *testing.T) {
 		}
 		return nil
 	}
-	if got := s.Reconcile(t0 + 120); got != (ReconcileResult{Repaired: 1}) {
-		t.Fatalf("got %+v, want 只补一份", got)
+	if got := s.Reconcile(t0 + 120); got != (ReconcileResult{Repaired: 1, Pending: true}) {
+		t.Fatalf("got %+v, want 只补一份，另一份本轮不下结论", got)
 	}
 	got := assertMoney(t, s)
 	if len(got.Claims) != 1 || len(s.Cache.Snapshot().Amounts) != 1 {
@@ -346,6 +346,34 @@ func TestExpireHoldsForPendingThenRefunds(t *testing.T) {
 		t.Fatalf("退款后领取 err=%v", err)
 	}
 	if got := assertMoney(t, s); got.Escrow != 0 {
+		t.Fatalf("store = %+v", got)
+	}
+}
+
+// 过期回收列完名单后，另一个对账任务抢占了其中一份、还没补完：这时不能退款。
+func TestExpireWaitsForShareHeldByOtherTask(t *testing.T) {
+	s := newService(3000, 3000, 4000)
+	grab(t, s, 101, t0)
+	grab(t, s, 102, t0)
+	var held uint
+	s.Store.onClaimTx = func(uid uint) error { // 正在补其中一个人时，另一个人的那份被别的任务抢占
+		s.Store.onClaimTx = nil
+		held = 101 + 102 - uid
+		if !s.Cache.LockForRepair(held, "3000:1732449600") {
+			t.Error("另一个任务应该抢占成功")
+		}
+		return nil
+	}
+	if got, err := s.Expire(expire); got != 0 || !errors.Is(err, ErrRefundHeld) {
+		t.Fatalf("got=%d err=%v, want ErrRefundHeld", got, err)
+	}
+	if err := s.Store.ClaimTx(held, 3000); err != nil {
+		t.Fatalf("另一个任务补发失败：%v", err)
+	}
+	if got, err := s.Expire(expire + 300); err != nil || got != 4000 {
+		t.Fatalf("下一轮 got=%d err=%v, want 退 4000", got, err)
+	}
+	if got := assertMoney(t, s); len(got.Claims) != 2 || got.Escrow != 0 {
 		t.Fatalf("store = %+v", got)
 	}
 }

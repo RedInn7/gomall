@@ -77,7 +77,7 @@ type Service struct {
 // ReconcileResult 是一轮对账的结果。
 type ReconcileResult struct {
 	Repaired int  // 本轮真正补发成功的份数
-	Pending  bool // 还有在途或补发失败的名单项
+	Pending  bool // 还有在途、没抢占到或补发失败的名单项
 }
 
 // Reconcile 对账一轮：找出孤儿名单项并补发。
@@ -97,7 +97,8 @@ func (s *Service) Reconcile(now int64) ReconcileResult {
 			continue
 		}
 		if !s.Cache.LockForRepair(uid, m.Raw) {
-			continue // 原请求已经回补，这一份不归对账管
+			r.Pending = true // 分不清是原请求回补了，还是别的任务正在补，本轮不下结论
+			continue
 		}
 		err := s.Store.ClaimTx(uid, m.Amount)
 		if err == nil {
