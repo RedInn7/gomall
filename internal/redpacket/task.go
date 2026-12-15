@@ -132,7 +132,7 @@ const (
 type reconcileResult struct {
 	repaired int  // 补领的孤儿数
 	refunded bool // 份额池丢失，已提前退款
-	pending  bool // 还有在途或补领失败的标记，本轮不能下结论
+	pending  bool // 还有在途、补领失败或被别的任务抢占的标记，本轮不能下结论
 }
 
 // RunRedPacketClaimReconcile 对账 Redis claimed 标记和 DB 领取记录：
@@ -203,7 +203,8 @@ func reconcileRedPacket(ctx context.Context, rp *RedPacket) (reconcileResult, er
 			continue
 		}
 		// 先把标记改成「补领中」再补：原请求的 Saga 回滚看到它就不会再把这份放回 Redis。
-		// 改不动说明原请求已回滚（份额已放回）或用户撤销后又重抢了，这一份不归对账管。
+		// 改不动说明标记刚被别人改过：原请求回滚了、用户撤销后又重抢，或另一个任务（对账和过期回收会同时跑）
+		// 抢先加了 :r、补领事务还没提交。这里分不清是哪种，本轮不补也不下结论，否则正在补的那份会被退给发包人。
 		locked, err := cache.LockRedPacketClaimForRepair(ctx, rp.ID, uid, m.Raw)
 		if err != nil {
 			r.pending = true
@@ -211,6 +212,7 @@ func reconcileRedPacket(ctx context.Context, rp *RedPacket) (reconcileResult, er
 			continue
 		}
 		if !locked {
+			r.pending = true
 			continue
 		}
 		if _, err := claimTx(rpDao.DB, rp.ID, uid, m.Amount); err != nil {

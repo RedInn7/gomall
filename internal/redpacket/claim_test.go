@@ -645,6 +645,61 @@ func TestClaimRejectsShareOverTotal(t *testing.T) {
 	}
 }
 
+// 对账任务抢占了孤儿标记、补领事务还没提交时，过期回收也扫到这个红包：
+// 它抢占失败，必须等下一轮，不能把正在补的那份退给发包人。
+func TestExpireWaitsForRepairHeldByReconcile(t *testing.T) {
+	db := openRedPacketTestDB(t)
+	seedSender(t, db, 1, 1000)
+	seedRedPacketUser(t, db, 100, 0)
+	rp := createPacket(t, 1, 1000, 2)
+	ctx := context.Background()
+	amt, err := cache.ClaimRedPacket(ctx, rp.ID, 100, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ageMark(t, rp.ID, 100, amt)
+	db.Model(&RedPacket{}).Where("id = ?", rp.ID).Update("expire_at", time.Now().Add(-time.Minute))
+
+	// 过期回收读完 claimed 标记、正要查领取记录时，另一个任务抢先加上 :r。
+	held := false
+	if err := db.Callback().Query().Before("gorm:query").Register("test:hold_repair", func(tx *gorm.DB) {
+		if _, ok := tx.Statement.Dest.(*[]*RedPacketClaim); !ok || held {
+			return
+		}
+		marks, e := cache.ListRedPacketClaimed(ctx, rp.ID)
+		if e != nil {
+			t.Error(e)
+			return
+		}
+		held, e = cache.LockRedPacketClaimForRepair(ctx, rp.ID, 100, marks[100].Raw)
+		if e != nil {
+			t.Error(e)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	(&RedPacketTaskService{}).RunRedPacketExpireCheck()
+	if !held {
+		t.Fatal("没有插入抢占，测试没有复现交错")
+	}
+	if got := redPacketUserBalance(t, db, 1); got != 0 {
+		t.Fatalf("补领还没提交就退给了发包人 %d 分", got)
+	}
+
+	// 另一个任务提交补领，下一轮过期回收只退真正没人领的部分。
+	if _, err := claimTx(db, rp.ID, 100, amt); err != nil {
+		t.Fatal(err)
+	}
+	(&RedPacketTaskService{}).RunRedPacketExpireCheck()
+	if r, s := redPacketUserBalance(t, db, 100), redPacketUserBalance(t, db, 1); r != amt || s != 1000-amt {
+		t.Fatalf("receiver %d want %d, sender %d want %d", r, amt, s, 1000-amt)
+	}
+	if escrowBalance(t, db) != 0 {
+		t.Fatalf("escrow %d", escrowBalance(t, db))
+	}
+}
+
 // 过期回收按 id 游标扫完全部已过期红包，不只处理第一批。
 func TestExpireScansAllInBatches(t *testing.T) {
 	db := openRedPacketTestDB(t)
