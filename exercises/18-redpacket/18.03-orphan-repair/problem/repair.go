@@ -50,7 +50,7 @@ type Service struct {
 // ReconcileResult 是一轮对账的结果。
 type ReconcileResult struct {
 	Repaired int  // 本轮真正补发成功的份数
-	Pending  bool // 还有在途或补发失败的名单项
+	Pending  bool // 还有在途、没抢占到或补发失败的名单项
 }
 
 // Reconcile 对账一轮：找出孤儿名单项并补发。
@@ -58,7 +58,7 @@ func (s *Service) Reconcile(now int64) ReconcileResult {
 	// TODO 8：红包不在进行中，直接返回空结果。
 	// TODO 9：遍历 Cache.ListClaimed()。先查库：Store.ListClaims() 里已有记录的跳过。
 	// TODO 10：now-At 小于 ClaimOrphanGrace 的算在途：Pending = true，别的都不动。
-	// TODO 11：Cache.LockForRepair(uid, Raw) 返回 false 的跳过；返回 true 再 Store.ClaimTx 补发，成功则 Repaired++。
+	// TODO 11：Cache.LockForRepair(uid, Raw) 返回 false 时 Pending = true 并跳过；返回 true 再 Store.ClaimTx 补发，成功则 Repaired++。
 	// TODO 12：ClaimTx 返回 ErrEnded 就结束循环；其他错误再查一次 GetClaim，库里没有才记 Pending = true。
 	return ReconcileResult{}
 }

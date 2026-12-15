@@ -3290,7 +3290,7 @@ x-connector { border: none !important; }
 <div class="row p4 fragment" data-fragment-index="3"><div class="m lost" style="grid-column:2/4"><p class="lb">ErrClaimRepairing，不放回</p><x-connector from="tr"></x-connector></div></div>
 <div class="row p4 fragment" data-fragment-index="4"><div class="m" style="grid-column:2/8"><p class="lb">④ 再查 GetClaim：有记录，30 元</p><x-connector></x-connector></div></div>
 <div class="row p4 fragment" data-fragment-index="4"><p class="note" style="grid-column:1/6">告诉用户：抢到 30 元</p></div>
-<div class="row p4 fragment" data-fragment-index="5"><p class="note" style="grid-column:1/9">反过来，慢请求先到：名单项已删，LockForRepair 对不上原值，返回 false，对账跳过</p></div>
+<div class="row p4 fragment" data-fragment-index="5"><p class="note" style="grid-column:1/9">反过来，慢请求先到：名单项已删，LockForRepair 对不上原值，返回 false，对账本轮不补</p></div>
 </div>
 </section>
 <section id="q1803c" data-transition="fade">
@@ -3309,13 +3309,14 @@ x-connector { border: none !important; }
 <p class="c i2"><span class="kw">continue</span></p>
 <p class="c i1">}</p>
 <p class="c i1"><span class="kw">if</span> !s.Cache.LockForRepair(uid, m.Raw) {</p>
+<p class="c i2">r.Pending = <span class="kw">true</span></p>
 <p class="c i2"><span class="kw">continue</span></p>
 <p class="c i1">}</p>
 <p class="c i1">err := s.Store.ClaimTx(uid, m.Amount)</p>
 <p class="c i1"><span class="cm">// 省略：成功记 Repaired，失败见右侧</span></p>
 <p class="c">}</p>
 </div><div style="flex:2; display:flex; flex-direction:column; gap:16px">
-<div class="card fragment" data-fragment-index="1" style="padding:16px 24px; gap:4px; justify-content:center"><h3>满 60 秒才算孤儿</h3><p class="t">59 秒还是在途，60 秒就补。</p></div><div class="card no fragment" data-fragment-index="2" style="padding:16px 24px; gap:4px; justify-content:center"><h3>抢占失败就跳过</h3><p class="t">这一份已经回到池子。硬补会多出一份，<br><b>TestReconcileSkipsShareRolledBackMeanwhile</b> 失败。</p></div><div class="card fragment" data-fragment-index="3" style="padding:16px 24px; gap:4px; justify-content:center"><p class="k">ClaimTx 失败怎么办</p><p class="t"><b>ErrEnded</b>：红包结束了，停止本轮。</p><p class="t"><b>其他错误</b>：再查 GetClaim，有记录就跳过；没有才记 Pending，:r 留着下轮再补。</p></div><div class="card yes fragment" data-fragment-index="4" style="padding:16px 24px; gap:4px; justify-content:center"><h3>重复运行不多发</h3><p class="t">补过的在库里有记录，第一步就跳过。</p></div>
+<div class="card fragment" data-fragment-index="1" style="padding:16px 24px; gap:4px; justify-content:center"><h3>满 60 秒才算孤儿</h3><p class="t">59 秒还是在途，60 秒就补。</p></div><div class="card no fragment" data-fragment-index="2" style="padding:16px 24px; gap:4px; justify-content:center"><h3>抢占失败：跳过，并记 Pending</h3><p class="t">可能已回到池子，硬补会多出一份；也可能别的任务正在补，这时不能退款。<b>TestExpireWaitsForShareHeldByOtherTask</b> 专查后一种。</p></div><div class="card fragment" data-fragment-index="3" style="padding:16px 24px; gap:4px; justify-content:center"><p class="k">ClaimTx 失败怎么办</p><p class="t"><b>ErrEnded</b>：红包结束了，停止本轮。</p><p class="t"><b>其他错误</b>：再查 GetClaim，有记录就跳过；没有才记 Pending，:r 留着下轮再补。</p></div><div class="card yes fragment" data-fragment-index="4" style="padding:16px 24px; gap:4px; justify-content:center"><h3>重复运行不多发</h3><p class="t">补过的在库里有记录，第一步就跳过。</p></div>
 </div>
 </div>
 </div>
